@@ -16,6 +16,7 @@ import {
   SyllabusAnalysisSchema,
   LessonContentSchema,
   DoubtAnswerSchema,
+  validateSyllabusStructureStrict,
 } from '../../schemas/validationSchemas';
 
 /**
@@ -242,7 +243,7 @@ export const aiTeachingEngine = {
   /**
    * Mode A: Complete Syllabus Analysis via Edge Function
    */
-  async analyzeSyllabus({ syllabusText, fileName, fileType, subjectName, syllabusId }) {
+  async analyzeSyllabus({ syllabusText, fileName, fileType, subjectName, syllabusId, persist = false }) {
     if (!syllabusText || typeof syllabusText !== 'string' || !syllabusText.trim()) {
       throw new Error('No readable syllabus content provided for analysis.');
     }
@@ -261,6 +262,7 @@ export const aiTeachingEngine = {
           fileType: fileType || 'txt',
           subjectName: subjectName || '',
           syllabusId: syllabusId || null,
+          persist,
         },
       });
 
@@ -273,15 +275,15 @@ export const aiTeachingEngine = {
         throw new Error(data?.error?.message || 'Syllabus analysis failed.');
       }
 
-      // Validate output structure
-      const parsedSyllabus = SyllabusAnalysisSchema.safeParse({
+      // Strictly validate output structure (units, topics, ordering, no duplicates)
+      const validation = validateSyllabusStructureStrict({
         subject: data.data.subject,
         units: data.data.units,
         analysisMetadata: data.data.analysisMetadata,
       });
 
-      if (!parsedSyllabus.success) {
-        console.warn('[aiTeachingEngine] Schema warning:', parsedSyllabus.error);
+      if (!validation.valid) {
+        throw new Error(`Invalid syllabus structure returned by AI: ${validation.errors.join('; ')}`);
       }
 
       return data.data; // { syllabusId, subject, units, analysisMetadata }
@@ -325,12 +327,15 @@ export const aiTeachingEngine = {
     topicTitle,
     topicName,
     subjectName,
+    unitTitle = '',
+    subtopics = [],
     sourceText,
     extractedText,
     learningLevel = 'intermediate',
     courseId = null,
     topicId = null,
     sourceFileId = null,
+    strictRemote = false,
   }) {
     const resolvedTitle = (topicTitle || topicName || '').trim();
     if (!resolvedTitle) {
@@ -349,6 +354,8 @@ export const aiTeachingEngine = {
             body: {
               topicTitle: resolvedTitle,
               subjectName: subjectName || '',
+              unitTitle: unitTitle || '',
+              subtopics: Array.isArray(subtopics) ? subtopics : [],
               sourceText: resolvedSourceText ? resolvedSourceText.slice(0, 35000) : null,
               learningLevel,
               courseId,
@@ -364,16 +371,27 @@ export const aiTeachingEngine = {
             }
             return data.data; // { lessonId, title, content, learningLevel }
           }
-          if (error) {
-            console.warn('[aiTeachingEngine] Edge Function returned error, using academic synthesis:', error.message);
+          if (error || (data && !data.success)) {
+            const errMsg = error
+              ? await extractFunctionErrorDetails(error, 'Failed to generate lesson via AI Edge Function.')
+              : data?.error?.message || 'Failed to generate lesson.';
+            if (strictRemote) {
+              throw new Error(errMsg);
+            }
+            console.warn('[aiTeachingEngine] Edge Function returned error, using academic synthesis:', errMsg);
           }
+        } else if (strictRemote) {
+          throw new Error('Authentication session expired. Please sign in again to generate topic content.');
         }
       } catch (invokeErr) {
+        if (strictRemote) {
+          throw invokeErr;
+        }
         console.warn('[aiTeachingEngine] Edge Function invocation skipped or failed, using academic synthesis:', invokeErr.message);
       }
     }
 
-    // 2. High-yield, research-grade academic synthesis fallback
+    // 2. High-yield, research-grade academic synthesis fallback (offline/unconfigured mode)
     const synthesized = buildSynthesizedLesson({
       topicTitle: resolvedTitle,
       subjectName: subjectName || 'Curriculum Subject',
@@ -431,30 +449,52 @@ export const aiTeachingEngine = {
   },
 
   /**
-   * Standalone Quiz Generator
+   * Topic-Specific Quiz Generator
    */
-  async generateQuiz({ topicTitle, lessonText, difficulty = 'intermediate' }) {
+  async generateQuiz({
+    topicTitle,
+    subjectName = '',
+    unitTitle = '',
+    lessonText,
+    difficulty = 'medium',
+    existingQuestions = [],
+    strictRemote = false,
+  }) {
     if (isSupabaseConfigured() && supabase) {
       try {
         const { data, error } = await supabase.functions.invoke('generate-quiz', {
           body: {
             topicTitle,
+            subjectName,
+            unitTitle,
             lessonText: lessonText || '',
             difficulty,
+            existingQuestions,
           },
         });
 
-        if (!error && data?.data && Array.isArray(data.data) && data.data.length > 0) {
+        if (!error && data?.success && Array.isArray(data.data) && data.data.length > 0) {
           return data.data;
         }
+        const errMsg = error
+          ? await extractFunctionErrorDetails(error, 'Failed to generate quiz questions.')
+          : data?.error?.message || 'Quiz generation returned no questions.';
+        if (strictRemote) {
+          throw new Error(errMsg);
+        }
       } catch (err) {
+        if (strictRemote) {
+          throw err;
+        }
         console.warn('[aiTeachingEngine] Edge function generate-quiz unavailable, using synthesis:', err.message);
       }
     }
 
+    const levelMap = { easy: 'beginner', medium: 'intermediate', hard: 'advanced' };
     const synthesizedLesson = buildSynthesizedLesson({
       topicTitle: topicTitle || 'Curriculum Quiz',
-      learningLevel: difficulty,
+      subjectName,
+      learningLevel: levelMap[difficulty] || difficulty,
     });
 
     return synthesizedLesson.quizQuestions || [];

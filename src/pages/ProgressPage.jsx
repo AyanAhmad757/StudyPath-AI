@@ -42,7 +42,7 @@ export default function ProgressPage() {
   const quizAttempts = progressData.quizAttempts || [];
 
   const completedTopics = topicProgress.filter((p) => p.status === 'completed');
-  const needsRevisionTopics = topicProgress.filter((p) => p.needs_revision);
+  const needsRevisionTopics = topicProgress.filter((p) => p.status === 'needs_revision');
 
   const averageScore = quizAttempts.length > 0
     ? Math.round(

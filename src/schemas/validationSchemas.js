@@ -5,9 +5,9 @@ import { z } from 'zod';
  */
 export const TopicSchema = z.object({
   topicNumber: z.string().optional().default('1.1'),
-  title: z.string().min(1, 'Topic title cannot be empty'),
+  title: z.string().trim().min(1, 'Topic title cannot be empty'),
   description: z.string().optional().default(''),
-  subtopics: z.array(z.string()).optional().default([]),
+  subtopics: z.array(z.string().trim()).optional().default([]),
   difficulty: z.enum(['beginner', 'intermediate', 'advanced']).default('intermediate'),
   prerequisites: z.array(z.string()).optional().default([]),
   estimatedMinutes: z.number().int().positive().default(45),
@@ -17,15 +17,16 @@ export const TopicSchema = z.object({
 
 export const UnitSchema = z.object({
   unitNumber: z.number().int().positive().default(1),
-  title: z.string().min(1, 'Unit title cannot be empty'),
+  unitLabel: z.string().optional().default(''),
+  title: z.string().trim().min(1, 'Unit title cannot be empty'),
   description: z.string().optional().default(''),
   topics: z.array(TopicSchema).min(1, 'Each unit must contain at least one topic'),
 });
 
 export const SyllabusAnalysisSchema = z.object({
   subject: z.object({
-    name: z.string().default('Curriculum Subject'),
-    code: z.string().optional().default('CS101'),
+    name: z.string().trim().min(1, 'Subject name cannot be empty').default('Curriculum Subject'),
+    code: z.string().optional().default(''),
     description: z.string().optional().default(''),
   }),
   units: z.array(UnitSchema).min(1, 'Syllabus must contain at least one unit'),
@@ -39,6 +40,56 @@ export const SyllabusAnalysisSchema = z.object({
     notes: [],
   }),
 });
+
+/**
+ * Validates structured syllabus output for structural integrity, ordering, and zero duplicates.
+ * Returns { valid: boolean, data?: Object, errors: string[] }.
+ */
+export function validateSyllabusStructureStrict(payload) {
+  const errors = [];
+  const parsed = SyllabusAnalysisSchema.safeParse(payload);
+  if (!parsed.success) {
+    for (const issue of parsed.error.issues || []) {
+      errors.push(`${issue.path.join('.') || 'root'}: ${issue.message}`);
+    }
+    return { valid: false, errors };
+  }
+
+  const data = parsed.data;
+  const seenUnitNumbers = new Set();
+  const seenUnitTitles = new Set();
+
+  for (let uIdx = 0; uIdx < data.units.length; uIdx++) {
+    const unit = data.units[uIdx];
+    const normUnitTitle = unit.title.trim().toLowerCase();
+
+    if (seenUnitNumbers.has(unit.unitNumber)) {
+      errors.push(`Duplicate unit number detected: Unit ${unit.unitNumber}`);
+    }
+    seenUnitNumbers.add(unit.unitNumber);
+
+    if (seenUnitTitles.has(normUnitTitle)) {
+      errors.push(`Duplicate unit title detected: "${unit.title}"`);
+    }
+    seenUnitTitles.add(normUnitTitle);
+
+    const seenTopics = new Set();
+    for (let tIdx = 0; tIdx < unit.topics.length; tIdx++) {
+      const topic = unit.topics[tIdx];
+      const normTopicTitle = topic.title.trim().toLowerCase();
+      if (seenTopics.has(normTopicTitle)) {
+        errors.push(`Duplicate topic "${topic.title}" found in Unit ${unit.unitNumber}`);
+      }
+      seenTopics.add(normTopicTitle);
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    data,
+    errors,
+  };
+}
 
 /**
  * 2. Shared AI Teaching Engine: 16-Section Lesson Schema

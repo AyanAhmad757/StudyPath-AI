@@ -22,7 +22,14 @@ export const quizEngineService = {
    * @param {string} [params.userId]
    * @returns {Promise<{ attemptId: string, score: number, totalQuestions: number, percentage: number, passed: boolean, needsRevision: boolean, evaluation: Array }>}
    */
-  async submitQuizAttempt({ lessonId, topicId, answers, quizQuestions = [], userId = null }) {
+  async submitQuizAttempt({
+    lessonId,
+    topicId,
+    answers,
+    quizQuestions = [],
+    userId = null,
+    updateTopicStatus = true,
+  }) {
     if (!answers || typeof answers !== 'object') {
       throw new Error('Submitted answers map is required.');
     }
@@ -31,25 +38,7 @@ export const quizEngineService = {
       throw new Error('No quiz questions provided for evaluation.');
     }
 
-    // 1. Try server-side Edge Function first if Supabase is configured
-    if (isSupabaseConfigured() && supabase) {
-      try {
-        const { data, error } = await supabase.functions.invoke('submit-quiz', {
-          body: {
-            lessonId,
-            answers,
-          },
-        });
-
-        if (!error && data?.success && data?.data) {
-          return data.data;
-        }
-      } catch (edgeErr) {
-        console.warn('[quizEngineService] Edge Function submission failed, calculating deterministically locally:', edgeErr.message);
-      }
-    }
-
-    // 2. Deterministic Local Evaluation Fallback
+    // 1. Deterministic Evaluation (always matches the exact questions shown to the student)
     let score = 0;
     const totalQuestions = quizQuestions.length;
     const evaluation = [];
@@ -87,22 +76,25 @@ export const quizEngineService = {
       evaluation,
     };
 
-    // 3. Persist Attempt to Supabase if connected
+    // 2. Persist Attempt to Supabase if connected
     if (isSupabaseConfigured() && supabase && userId) {
       try {
+        const insertPayload = {
+          user_id: userId,
+          lesson_id: lessonId && !String(lessonId).startsWith('lesson-') && !String(lessonId).startsWith('temp') ? lessonId : null,
+          topic_id: topicId || null,
+          answers_json: {
+            submittedAnswers: answers,
+            evaluation,
+            percentage,
+          },
+          score,
+          total_questions: totalQuestions,
+        };
+
         const { data: savedAttempt } = await supabase
           .from('quiz_attempts')
-          .insert({
-            user_id: userId,
-            lesson_id: lessonId,
-            answers_json: {
-              submittedAnswers: answers,
-              evaluation,
-              percentage,
-            },
-            score,
-            total_questions: totalQuestions,
-          })
+          .insert(insertPayload)
           .select()
           .single();
 
@@ -110,18 +102,27 @@ export const quizEngineService = {
           result.attemptId = savedAttempt.id;
         }
 
-        // Update topic progress
-        if (topicId) {
-          await supabase.from('topic_progress').upsert(
-            {
-              user_id: userId,
-              topic_id: topicId,
-              status: passed ? 'completed' : 'needs_revision',
-              last_studied_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'user_id,topic_id' }
-          );
+        // Update topic progress safely without overwriting already-completed topics
+        if (topicId && updateTopicStatus) {
+          const { data: existing } = await supabase
+            .from('topic_progress')
+            .select('status')
+            .eq('user_id', userId)
+            .eq('topic_id', topicId)
+            .maybeSingle();
+
+          if (existing?.status !== 'completed') {
+            await supabase.from('topic_progress').upsert(
+              {
+                user_id: userId,
+                topic_id: topicId,
+                status: passed ? 'completed' : 'needs_revision',
+                last_studied_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'user_id,topic_id' }
+            );
+          }
         }
       } catch (dbErr) {
         console.warn('[quizEngineService] Could not persist to Supabase:', dbErr.message);

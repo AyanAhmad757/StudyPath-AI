@@ -17,9 +17,10 @@ export const grokService = {
    * @param {string} [params.fileType] - Document type (pdf, docx, txt)
    * @param {string} [params.subjectName] - User-confirmed or detected subject title
    * @param {string} [params.syllabusId] - Syllabus row ID in Supabase
+   * @param {boolean} [params.persist] - Whether to persist immediately in DB (false for review step)
    * @returns {Promise<{ syllabusId: string, subject: Object, units: Array, analysisMetadata: Object }>}
    */
-  async analyzeSyllabus({ syllabusText, fileName, fileType, subjectName, syllabusId }) {
+  async analyzeSyllabus({ syllabusText, fileName, fileType, subjectName, syllabusId, persist = false }) {
     if (!syllabusText || typeof syllabusText !== 'string' || !syllabusText.trim()) {
       throw new Error('Unable to analyze the syllabus because no readable syllabus text was provided.');
     }
@@ -38,6 +39,7 @@ export const grokService = {
           fileType: fileType || 'txt',
           subjectName: subjectName || '',
           syllabusId: syllabusId || null,
+          persist,
         },
       });
 

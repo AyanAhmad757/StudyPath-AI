@@ -104,6 +104,7 @@ serve(async (req) => {
       .insert({
         user_id: user.id,
         lesson_id: lesson.id,
+        topic_id: lesson.topic_id || null,
         answers_json: {
           submittedAnswers: answers,
           evaluation: evaluationResults,
@@ -119,19 +120,28 @@ serve(async (req) => {
       console.warn('[submit-quiz] Failed to save attempt:', attemptErr.message);
     }
 
-    // 4. Update Topic Progress (if lesson is tied to a topic)
+    // 4. Update Topic Progress (if lesson is tied to a topic, without downgrading already completed topics)
     if (lesson.topic_id) {
-      const topicStatus = passed ? 'completed' : 'needs_revision';
-      await supabaseDb.from('topic_progress').upsert(
-        {
-          user_id: user.id,
-          topic_id: lesson.topic_id,
-          status: topicStatus,
-          last_studied_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'user_id,topic_id' }
-      );
+      const { data: existingProg } = await supabaseDb
+        .from('topic_progress')
+        .select('status')
+        .eq('user_id', user.id)
+        .eq('topic_id', lesson.topic_id)
+        .maybeSingle();
+
+      if (existingProg?.status !== 'completed') {
+        const topicStatus = passed ? 'completed' : 'needs_revision';
+        await supabaseDb.from('topic_progress').upsert(
+          {
+            user_id: user.id,
+            topic_id: lesson.topic_id,
+            status: topicStatus,
+            last_studied_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'user_id,topic_id' }
+        );
+      }
     }
 
     return new Response(

@@ -16,6 +16,7 @@ export const aiService = {
       fileName: options.fileName,
       fileType: options.fileType,
       syllabusId: options.syllabusId,
+      persist: options.persist,
     });
   },
 

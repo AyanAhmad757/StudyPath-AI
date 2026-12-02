@@ -20,10 +20,11 @@ export const videoDiscoveryService = {
    * @param {Object} params
    * @param {string} params.topicTitle
    * @param {string} [params.subjectName]
+   * @param {string} [params.unitTitle]
    * @param {string} [params.lessonId]
    * @returns {Promise<{ videos: Array, error?: string, isConfigured: boolean }>}
    */
-  async searchVideos({ topicTitle, subjectName, lessonId }) {
+  async searchVideos({ topicTitle, subjectName, unitTitle, lessonId }) {
     if (!topicTitle || !topicTitle.trim()) {
       return { videos: [], isConfigured: true };
     }
@@ -35,6 +36,7 @@ export const videoDiscoveryService = {
           body: {
             topicTitle: topicTitle.trim(),
             subjectName: subjectName || '',
+            unitTitle: unitTitle || '',
             lessonId: lessonId || null,
           },
         });

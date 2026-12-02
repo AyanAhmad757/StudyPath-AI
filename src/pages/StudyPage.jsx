@@ -99,7 +99,7 @@ export default function StudyPage() {
         <EmptyState
           icon={BookOpen}
           title="No syllabus yet."
-          description="Upload your semester university syllabus PDF or Word document. Friday AI will automatically extract units, generate topic breakdowns, and curate video lectures."
+          description="Upload your semester university syllabus PDF, DOCX, or image. StudyPath AI will automatically extract units, generate topic breakdowns, and curate video lectures."
           actionText="Upload Syllabus"
           onAction={() => navigate('/study/upload')}
           className="py-12"

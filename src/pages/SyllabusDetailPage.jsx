@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { syllabusService } from '../services/syllabusService';
@@ -14,16 +14,40 @@ import {
   ArrowLeft,
   Layers,
   Loader2,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 
 export default function SyllabusDetailPage() {
-  const { syllabusId } = useParams();
-  const { subjects } = useApp();
+  const { syllabusId: paramSyllabusId, courseId } = useParams();
+  const syllabusId = paramSyllabusId || courseId;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { subjects, deleteSubject } = useApp();
   const { user } = useAuth();
   const navigate = useNavigate();
 
   const [subject, setSubject] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [expandedUnitId, setExpandedUnitId] = useState(null);
+
+  const handleDelete = async () => {
+    if (!subject?.id) return;
+    setIsDeleting(true);
+    try {
+      if (deleteSubject) {
+        await deleteSubject(subject.id);
+      } else {
+        await syllabusService.deleteSyllabus(subject.id, user?.id);
+      }
+      setShowDeleteModal(false);
+      navigate('/dashboard');
+    } catch (err) {
+      console.error('Failed to delete syllabus:', err);
+      setIsDeleting(false);
+    }
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -69,6 +93,41 @@ export default function SyllabusDetailPage() {
     };
   }, [syllabusId, subjects, user?.id]);
 
+  // Restore previously expanded unit from query param or sessionStorage (single unit open at a time)
+  useEffect(() => {
+    if (!subject?.units || subject.units.length === 0) return;
+
+    const unitFromQuery = searchParams.get('unit');
+    const storageKey = `studypath_expanded_unit_${subject.id}`;
+    const savedUnit = sessionStorage.getItem(storageKey);
+
+    const candidateId = unitFromQuery || savedUnit;
+    if (candidateId && subject.units.some((u) => u.id === candidateId)) {
+      setExpandedUnitId(candidateId);
+    } else if (expandedUnitId && subject.units.some((u) => u.id === expandedUnitId)) {
+      // Keep current valid expanded unit
+    } else {
+      setExpandedUnitId(null);
+    }
+  }, [subject?.id, subject?.units, searchParams]);
+
+  const handleToggleUnit = (unitId) => {
+    setExpandedUnitId((prev) => {
+      const next = prev === unitId ? null : unitId;
+      if (subject?.id) {
+        const storageKey = `studypath_expanded_unit_${subject.id}`;
+        if (next) {
+          sessionStorage.setItem(storageKey, next);
+          setSearchParams({ unit: next }, { replace: true });
+        } else {
+          sessionStorage.removeItem(storageKey);
+          setSearchParams({}, { replace: true });
+        }
+      }
+      return next;
+    });
+  };
+
   if (loading) {
     return (
       <div className="p-16 text-center text-on-surface-variant font-headline space-y-3">
@@ -94,16 +153,27 @@ export default function SyllabusDetailPage() {
 
   const units = subject.units || [];
 
-  // Find first incomplete topic to continue
+  // Find topic to continue: prefer most recently studied in-progress topic, else first incomplete topic
   let nextTopic = null;
+  let mostRecentInProgress = null;
+  let mostRecentTs = 0;
+
   for (const unit of units) {
-    if (unit?.topics) {
-      const incomplete = unit.topics.find((t) => !t.completed);
-      if (incomplete) {
-        nextTopic = incomplete;
-        break;
+    for (const t of unit?.topics || []) {
+      if (!t.completed && t.status === 'in_progress') {
+        const ts = t.lastStudiedAt ? new Date(t.lastStudiedAt).getTime() : 1;
+        if (ts >= mostRecentTs) {
+          mostRecentTs = ts;
+          mostRecentInProgress = t;
+        }
+      }
+      if (!nextTopic && !t.completed) {
+        nextTopic = t;
       }
     }
+  }
+  if (mostRecentInProgress) {
+    nextTopic = mostRecentInProgress;
   }
   if (!nextTopic && units[0]?.topics?.[0]) {
     nextTopic = units[0].topics[0];
@@ -125,11 +195,13 @@ export default function SyllabusDetailPage() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded bg-swiss-surface dark:bg-[#262626] border border-swiss-border dark:border-[#333333] text-crimson">
-                {subject.code || 'CS701'}
-              </span>
+              {subject.code && (
+                <span className="text-xs font-mono font-bold px-2.5 py-0.5 rounded bg-swiss-surface dark:bg-[#262626] border border-swiss-border dark:border-[#333333] text-crimson">
+                  {subject.code}
+                </span>
+              )}
               <span className="text-xs font-mono text-[#737373]">
-                {subject.university || 'Engineering Curriculum'}
+                {subject.university || 'Structured Syllabus'}
               </span>
             </div>
 
@@ -158,12 +230,12 @@ export default function SyllabusDetailPage() {
           </div>
 
           {/* Action CTAs */}
-          <div className="flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0">
+          <div className="flex flex-col sm:flex-row lg:flex-col gap-2.5 shrink-0">
             {nextTopic && (
               <Button
                 onClick={() => navigate(`/study/${subject.id}/topic/${nextTopic.id}`)}
                 variant="primary"
-                size="lg"
+                size="md"
                 icon={Play}
               >
                 Proceed With Curriculum
@@ -177,6 +249,14 @@ export default function SyllabusDetailPage() {
             >
               Upload New Syllabus
             </Button>
+            <button
+              type="button"
+              onClick={() => setShowDeleteModal(true)}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-red-200 dark:border-red-900/50 hover:bg-red-50 dark:hover:bg-red-950/30 text-red-600 dark:text-red-400 font-headline font-bold text-xs uppercase tracking-wider transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Syllabus</span>
+            </button>
           </div>
         </div>
 
@@ -210,7 +290,8 @@ export default function SyllabusDetailPage() {
                 key={unit.id}
                 unit={unit}
                 subjectId={subject.id}
-                defaultOpen={unit.unitNumber === 1}
+                isOpen={expandedUnitId === unit.id}
+                onToggle={() => handleToggleUnit(unit.id)}
               />
             ))}
           </div>
@@ -236,6 +317,59 @@ export default function SyllabusDetailPage() {
               Syllabus text verified. Units will be structured during AI ingestion.
             </p>
           )}
+        </div>
+      )}
+      {/* Delete Confirmation Modal */}
+      {showDeleteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
+          <div className="bg-white dark:bg-[#1a1a1a] rounded-xl border border-swiss-border dark:border-[#262626] max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center gap-3 text-red-600 dark:text-red-400">
+              <div className="w-10 h-10 rounded-full bg-red-100 dark:bg-red-950/50 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-headline font-bold text-base text-swiss-black dark:text-white">
+                  Delete Saved Syllabus?
+                </h3>
+                <p className="text-xs text-[#737373]">
+                  Permanent action. This cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#525252] dark:text-[#a3a3a3] leading-relaxed">
+              Are you sure you want to delete <strong className="text-swiss-black dark:text-white">{subject.name || subject.title}</strong> and all of its associated units, topics, and recorded learning progress?
+            </p>
+
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-swiss-border dark:border-[#262626]">
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(false)}
+                disabled={isDeleting}
+                className="px-4 py-2 rounded-lg border border-swiss-border dark:border-[#333333] hover:bg-swiss-surface dark:hover:bg-[#262626] text-xs font-headline font-bold uppercase tracking-wider text-swiss-black dark:text-white transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={isDeleting}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-headline font-bold uppercase tracking-wider transition-colors shadow-xs"
+              >
+                {isDeleting ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Confirm Delete</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

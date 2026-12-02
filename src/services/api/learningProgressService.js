@@ -17,23 +17,35 @@ export const learningProgressService = {
     const validStatus = ['not_started', 'in_progress', 'completed', 'needs_revision'].includes(status)
       ? status
       : 'in_progress';
+    const nowIso = new Date().toISOString();
 
     if (isSupabaseConfigured() && supabase && userId) {
       try {
-        const { data, error } = await supabase
+        const basePayload = {
+          user_id: userId,
+          topic_id: topicId,
+          status: validStatus,
+          last_studied_at: nowIso,
+          updated_at: nowIso,
+        };
+        const payloadWithCompletedAt = {
+          ...basePayload,
+          completed_at: validStatus === 'completed' ? nowIso : null,
+        };
+
+        let { data, error } = await supabase
           .from('topic_progress')
-          .upsert(
-            {
-              user_id: userId,
-              topic_id: topicId,
-              status: validStatus,
-              last_studied_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'user_id,topic_id' }
-          )
+          .upsert(payloadWithCompletedAt, { onConflict: 'user_id,topic_id' })
           .select()
           .single();
+
+        if (error && (error.code === '42703' || error.message?.includes('completed_at'))) {
+          ({ data, error } = await supabase
+            .from('topic_progress')
+            .upsert(basePayload, { onConflict: 'user_id,topic_id' })
+            .select()
+            .single());
+        }
 
         if (!error && data) return data;
       } catch (err) {
@@ -47,7 +59,8 @@ export const learningProgressService = {
       local[topicId] = {
         topic_id: topicId,
         status: validStatus,
-        last_studied_at: new Date().toISOString(),
+        last_studied_at: nowIso,
+        completed_at: validStatus === 'completed' ? nowIso : null,
       };
       localStorage.setItem('study_topic_progress', JSON.stringify(local));
       return local[topicId];

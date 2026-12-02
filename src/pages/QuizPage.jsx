@@ -26,6 +26,8 @@ export default function QuizPage() {
   const [questions, setQuestions] = useState([]);
   const [selectedAnswers, setSelectedAnswers] = useState({});
   const [loading, setLoading] = useState(true);
+  const [quizError, setQuizError] = useState(null);
+  const [difficulty, setDifficulty] = useState('medium');
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -33,6 +35,7 @@ export default function QuizPage() {
   useEffect(() => {
     async function loadQuiz() {
       setLoading(true);
+      setQuizError(null);
       try {
         if (lessonId) {
           const loadedLesson = await lessonService.getLessonById(lessonId, user?.id);
@@ -48,7 +51,9 @@ export default function QuizPage() {
               // Generate fresh quiz questions
               const generated = await aiTeachingEngine.generateQuiz({
                 topicTitle: loadedLesson.title,
-                difficulty: loadedLesson.learning_level || 'intermediate',
+                subjectName: loadedLesson.courses?.title || '',
+                lessonText: content?.definition || content?.simpleIntroduction || '',
+                difficulty,
               });
               setQuestions(generated);
             }
@@ -56,6 +61,7 @@ export default function QuizPage() {
         }
       } catch (err) {
         console.error('Failed to load quiz:', err);
+        setQuizError(err.message || 'Failed to load quiz questions.');
       } finally {
         setLoading(false);
       }
@@ -63,6 +69,35 @@ export default function QuizPage() {
 
     loadQuiz();
   }, [lessonId, user?.id]);
+
+  const handleRegenerateDifficulty = async (nextDiff) => {
+    if (!lesson || loading) return;
+    setDifficulty(nextDiff);
+    setLoading(true);
+    setQuizError(null);
+    setSelectedAnswers({});
+    setResult(null);
+    setCurrentIndex(0);
+
+    try {
+      const content = typeof lesson.content_json === 'string'
+        ? JSON.parse(lesson.content_json)
+        : lesson.content_json;
+
+      const generated = await aiTeachingEngine.generateQuiz({
+        topicTitle: lesson.title,
+        subjectName: lesson.courses?.title || '',
+        lessonText: content?.definition || content?.simpleIntroduction || '',
+        difficulty: nextDiff,
+        existingQuestions: questions.map((q) => q.question),
+      });
+      setQuestions(generated);
+    } catch (err) {
+      setQuizError(err.message || 'Failed to generate quiz for selected difficulty.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSelectOption = (qKey, option) => {
     if (result) return;
@@ -114,20 +149,32 @@ export default function QuizPage() {
     );
   }
 
-  if (questions.length === 0) {
+  if (quizError || questions.length === 0) {
     return (
       <div className="max-w-lg mx-auto py-20 text-center space-y-4">
-        <HelpCircle className="w-10 h-10 text-[#737373] mx-auto" />
-        <h2 className="text-xl font-headline font-bold text-[#0a0a0a] dark:text-white">No Questions Available</h2>
+        <HelpCircle className="w-10 h-10 text-crimson mx-auto" />
+        <h2 className="text-xl font-headline font-bold text-[#0a0a0a] dark:text-white">
+          {quizError ? 'Quiz Generation Error' : 'No Questions Available'}
+        </h2>
         <p className="text-sm text-[#737373]">
-          This lesson does not currently have quiz questions.
+          {quizError || 'This lesson does not currently have quiz questions.'}
         </p>
-        <button
-          onClick={() => navigate(-1)}
-          className="px-4 py-2 rounded-lg bg-[#0a0a0a] text-white hover:bg-[#171717] dark:bg-white dark:text-[#0a0a0a] text-xs font-headline font-bold uppercase tracking-wider"
-        >
-          Go Back
-        </button>
+        <div className="flex items-center justify-center gap-3">
+          {lesson && (
+            <button
+              onClick={() => handleRegenerateDifficulty(difficulty)}
+              className="px-4 py-2 rounded-lg bg-crimson text-white hover:bg-crimson-hover text-xs font-headline font-bold uppercase tracking-wider"
+            >
+              Retry Quiz
+            </button>
+          )}
+          <button
+            onClick={() => navigate(-1)}
+            className="px-4 py-2 rounded-lg bg-[#0a0a0a] text-white hover:bg-[#171717] dark:bg-white dark:text-[#0a0a0a] text-xs font-headline font-bold uppercase tracking-wider"
+          >
+            Go Back
+          </button>
+        </div>
       </div>
     );
   }
@@ -139,7 +186,7 @@ export default function QuizPage() {
   return (
     <div className="max-w-3xl mx-auto py-6 sm:py-10 space-y-8 animate-fade-in">
       {/* Quiz Header */}
-      <div className="flex items-center justify-between border-b border-[#e5e5e5] dark:border-[#262626] pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#e5e5e5] dark:border-[#262626] pb-4">
         <div>
           <span className="text-[10px] font-headline font-bold text-crimson uppercase tracking-wider">
             Practice Assessment
@@ -148,12 +195,30 @@ export default function QuizPage() {
             {lesson?.title || 'Mastery Evaluation'}
           </h1>
         </div>
-        <button
-          onClick={() => navigate(-1)}
-          className="text-xs font-headline font-semibold text-[#737373] hover:text-[#0a0a0a] dark:hover:text-white px-3 py-1.5 rounded-lg bg-white dark:bg-[#171717] border border-[#e5e5e5] dark:border-[#262626] transition-colors"
-        >
-          Exit Quiz
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex p-1 rounded-lg bg-[#fafafa] dark:bg-[#1a1a1a] border border-[#e5e5e5] dark:border-[#262626]">
+            {['easy', 'medium', 'hard'].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => handleRegenerateDifficulty(d)}
+                className={`px-2.5 py-1 text-[10px] font-mono font-bold uppercase rounded transition-colors ${
+                  difficulty === d
+                    ? 'bg-crimson text-white'
+                    : 'text-[#737373] hover:text-[#0a0a0a] dark:hover:text-white'
+                }`}
+              >
+                {d}
+              </button>
+            ))}
+          </div>
+          <button
+            onClick={() => navigate(-1)}
+            className="text-xs font-headline font-semibold text-[#737373] hover:text-[#0a0a0a] dark:hover:text-white px-3 py-1.5 rounded-lg bg-white dark:bg-[#171717] border border-[#e5e5e5] dark:border-[#262626] transition-colors"
+          >
+            Exit Quiz
+          </button>
+        </div>
       </div>
 
       {!result ? (

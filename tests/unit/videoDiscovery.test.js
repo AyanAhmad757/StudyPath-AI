@@ -14,9 +14,15 @@ describe('Video Discovery Service (Section 10)', () => {
     });
 
     // When API is unconfigured, it must report clear error/unconfigured state rather than fake video cards
-    expect(result.videos).toEqual([]);
     if (!result.isConfigured) {
+      expect(result.videos).toEqual([]);
       expect(result.error).toBeTruthy();
+    } else {
+      expect(Array.isArray(result.videos)).toBe(true);
+      result.videos.forEach((video) => {
+        expect(video.videoId || video.id).toBeTruthy();
+        expect(video.title).toBeTruthy();
+      });
     }
   });
 });

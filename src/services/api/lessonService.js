@@ -24,6 +24,7 @@ export const lessonService = {
           id,
           user_id,
           course_id,
+          syllabus_id,
           topic_id,
           title,
           learning_level,
@@ -115,15 +116,65 @@ export const lessonService = {
   },
 
   /**
+   * Get lesson by topicId for a user
+   */
+  async getLessonByTopicId(topicId, userId = null) {
+    if (!topicId) return null;
+
+    if (isSupabaseConfigured() && supabase) {
+      try {
+        let query = supabase
+          .from('lessons')
+          .select(`
+            id,
+            user_id,
+            course_id,
+            syllabus_id,
+            topic_id,
+            source_file_id,
+            title,
+            content_json,
+            learning_level,
+            created_at,
+            updated_at
+          `)
+          .eq('topic_id', topicId);
+
+        if (userId) {
+          query = query.eq('user_id', userId);
+        }
+
+        const { data, error } = await query
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (!error && data) return data;
+      } catch (err) {
+        console.warn('[lessonService.getLessonByTopicId] Database lookup warning:', err.message);
+      }
+    }
+
+    try {
+      const local = JSON.parse(localStorage.getItem('study_saved_lessons') || '[]');
+      return local.find((l) => l.topic_id === topicId) || null;
+    } catch (_) {
+      return null;
+    }
+  },
+
+  /**
    * Save a newly generated lesson locally and to Supabase
    */
-  async saveLesson({ title, content, learningLevel, courseId, topicId, sourceFileId, userId }) {
+  async saveLesson({ title, content, learningLevel, courseId, syllabusId, topicId, sourceFileId, userId }) {
+    const resolvedSyllabusId = syllabusId || courseId || null;
     const lessonData = {
       id: `lesson-${Date.now()}`,
       title,
       content_json: content,
       learning_level: learningLevel || 'intermediate',
       course_id: courseId || null,
+      syllabus_id: resolvedSyllabusId,
       topic_id: topicId || null,
       source_file_id: sourceFileId || null,
       created_at: new Date().toISOString(),
@@ -140,6 +191,7 @@ export const lessonService = {
             content_json: content,
             learning_level: learningLevel || 'intermediate',
             course_id: courseId || null,
+            syllabus_id: resolvedSyllabusId,
             topic_id: topicId || null,
             source_file_id: sourceFileId || null,
           })

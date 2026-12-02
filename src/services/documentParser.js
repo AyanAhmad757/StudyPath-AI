@@ -47,7 +47,7 @@ export const documentParser = {
    * @param {File} file
    * @param {Function} [onProgress] Callback with { stage, progress, message }
    */
-  async extractTextFromFile(file, onProgress = () => {}) {
+  async extractTextFromFile(file, onProgress = () => { }) {
     if (!file) {
       throw new Error('No file provided for extraction.');
     }
@@ -109,7 +109,7 @@ export const documentParser = {
    * Extracts text from PDF files page-by-page preserving reading order & boundaries.
    * If the text layer is empty or scanned, triggers client-side OCR fallback.
    */
-  async extractPdfText(file, onProgress = () => {}) {
+  async extractPdfText(file, onProgress = () => { }) {
     try {
       const arrayBuffer = await file.arrayBuffer();
       const loadingTask = pdfjsLib.getDocument({
@@ -197,7 +197,7 @@ export const documentParser = {
   /**
    * OCR Fallback for scanned PDFs: renders pages onto an offscreen canvas and applies Tesseract OCR
    */
-  async extractPdfViaOcr(pdfDocument, file, onProgress = () => {}) {
+  async extractPdfViaOcr(pdfDocument, file, onProgress = () => { }) {
     const numPages = Math.min(pdfDocument.numPages, 10); // Process up to first 10 pages for performance
     const pages = [];
     let worker = null;
@@ -243,6 +243,15 @@ export const documentParser = {
       const charCount = rawCleanText.length;
       const wordCount = rawCleanText.trim() ? rawCleanText.trim().split(/\s+/).length : 0;
 
+      const warnings = [
+        'Text was extracted using optical character recognition (OCR) from a scanned document. Please verify key topic names and formulas.',
+      ];
+      if (pdfDocument.numPages > 10) {
+        warnings.push(
+          `This scanned PDF has ${pdfDocument.numPages} pages; OCR processed the first 10 pages. Please verify whether later pages contain additional units.`
+        );
+      }
+
       return {
         fileName: file.name,
         fileType: 'pdf',
@@ -255,9 +264,7 @@ export const documentParser = {
         rawCleanText: rawCleanText.trim(),
         isOcr: true,
         confidence: charCount > 100 ? 'medium' : 'low',
-        warnings: [
-          'Text was extracted using optical character recognition (OCR) from a scanned document. Please verify key topic names and formulas.',
-        ],
+        warnings,
       };
     } catch (ocrErr) {
       if (worker) {
@@ -270,7 +277,7 @@ export const documentParser = {
   /**
    * OCR for image files (PNG, JPG, JPEG, WEBP)
    */
-  async extractImageOcr(file, onProgress = () => {}) {
+  async extractImageOcr(file, onProgress = () => { }) {
     let worker = null;
     try {
       onProgress({ stage: 'ocr', progress: 40, message: 'Initializing optical character recognition...' });

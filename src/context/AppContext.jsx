@@ -79,7 +79,7 @@ export function AppProvider({ children }) {
         roadmapService.getUserRoadmap(user.id),
       ]);
 
-      if (userSyllabi && userSyllabi.length > 0) {
+      if (Array.isArray(userSyllabi)) {
         setSubjects(userSyllabi);
         const updatedStats = progressService.recalculateStatsFromSubjects(userSyllabi);
         setStats(updatedStats);
@@ -122,6 +122,16 @@ export function AppProvider({ children }) {
   };
 
   // Subject and Topic Actions
+  const markTopicInProgress = useCallback(async (subjectId, topicId) => {
+    const res = await syllabusService.markTopicInProgress(subjectId, topicId, user?.id);
+    if (res?.subjects) {
+      setSubjects(res.subjects);
+      const updatedStats = progressService.recalculateStatsFromSubjects(res.subjects);
+      setStats(updatedStats);
+    }
+    return res;
+  }, [user?.id]);
+
   const toggleTopicCompletion = async (subjectId, topicId) => {
     const res = await syllabusService.toggleTopicCompletion(subjectId, topicId, user?.id);
     if (res.success) {
@@ -143,6 +153,21 @@ export function AppProvider({ children }) {
     const updatedStats = progressService.recalculateStatsFromSubjects(updated);
     setStats(updatedStats);
     showToast(`✅ "${newSubject.name}" syllabus successfully uploaded and organized!`, 'success');
+  };
+
+  const deleteSubject = async (subjectId) => {
+    try {
+      const updated = await syllabusService.deleteSyllabus(subjectId, user?.id);
+      setSubjects(updated);
+      const updatedStats = progressService.recalculateStatsFromSubjects(updated);
+      setStats(updatedStats);
+      showToast('Syllabus deleted successfully', 'info');
+      return true;
+    } catch (err) {
+      console.error('Failed to delete subject:', err);
+      showToast('Failed to delete syllabus: ' + err.message, 'error');
+      return false;
+    }
   };
 
   // Today's goals actions
@@ -204,6 +229,8 @@ export function AppProvider({ children }) {
         subjects,
         loadingSubjects,
         addNewSubject,
+        deleteSubject,
+        markTopicInProgress,
         toggleTopicCompletion,
         todayGoals,
         toggleGoalCompletion,

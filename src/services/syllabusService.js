@@ -148,6 +148,7 @@ export const syllabusService = {
 
   /**
    * Persists structured units and topics returned by Grok AI to Supabase.
+   * Supports both creating a brand new syllabus or updating an existing syllabus ID.
    * Atomically clears any prior placeholder units for the syllabus ID before inserting.
    */
   async saveStructuredSyllabus(syllabusId, structuredData, userId) {
@@ -157,23 +158,25 @@ export const syllabusService = {
 
     const subjectMeta = structuredData.subject || {};
     const units = structuredData.units || [];
+    const nowIso = new Date().toISOString();
 
-    if (!isSupabaseConfigured() || !userId || !syllabusId) {
+    if (!isSupabaseConfigured() || !userId) {
       // Local storage fallback
+      const activeId = syllabusId || `syl-${Date.now()}`;
       const subjects = this.getSubjects();
       let totalTopics = 0;
       const formattedUnits = units.map((u, uIdx) => {
         const uTopics = (u.topics || []).map((t, tIdx) => {
           totalTopics++;
           return {
-            id: `t-${syllabusId}-${uIdx + 1}-${tIdx + 1}`,
+            id: t.id || `t-${activeId}-${uIdx + 1}-${tIdx + 1}`,
             name: t.title || t.name,
             topicNumber: t.topicNumber || `${u.unitNumber || uIdx + 1}.${tIdx + 1}`,
             description: t.description || '',
             difficulty: t.difficulty ? t.difficulty.charAt(0).toUpperCase() + t.difficulty.slice(1).toLowerCase() : 'Intermediate',
             estimatedTime: `${t.estimatedMinutes || 35} min`,
             estimatedMinutes: t.estimatedMinutes || 35,
-            completed: false,
+            completed: Boolean(t.completed),
             subtopics: t.subtopics || [],
             prerequisites: t.prerequisites || [],
             learningObjectives: t.learningObjectives || [],
@@ -182,103 +185,211 @@ export const syllabusService = {
         });
 
         return {
-          id: `u-${syllabusId}-${uIdx + 1}`,
+          id: u.id || `u-${activeId}-${uIdx + 1}`,
           unitNumber: u.unitNumber || uIdx + 1,
-          title: u.title,
+          title: u.title || u.name,
           description: u.description || '',
           topicsCount: uTopics.length,
-          completedCount: 0,
+          completedCount: uTopics.filter((t) => t.completed).length,
           progress: 0,
           topics: uTopics,
         };
       });
 
-      const updatedSubjects = subjects.map((s) => {
-        if (s.id === syllabusId) {
-          return {
-            ...s,
-            name: subjectMeta.name || s.name,
-            code: subjectMeta.code || s.code,
-            description: subjectMeta.description || s.description,
-            unitsCount: formattedUnits.length,
-            topicsCount: totalTopics,
-            completedTopics: 0,
-            progress: 0,
-            status: 'analyzed',
-            units: formattedUnits,
-          };
-        }
-        return s;
-      });
+      const newSubjectEntry = {
+        id: activeId,
+        name: subjectMeta.name || 'Curriculum Syllabus',
+        title: subjectMeta.name || 'Curriculum Syllabus',
+        code: subjectMeta.code || '',
+        description: subjectMeta.description || `Syllabus for ${subjectMeta.name || 'Course'}`,
+        university: 'Engineering Curriculum',
+        fileName: structuredData.fileName || 'Manual Entry',
+        rawText: structuredData.rawText || '',
+        status: 'analyzed',
+        unitsCount: formattedUnits.length,
+        topicsCount: totalTopics,
+        completedTopics: 0,
+        progress: 0,
+        lastStudied: 'Just now',
+        last_accessed_at: nowIso,
+        units: formattedUnits,
+      };
+
+      const existingIndex = syllabusId
+        ? subjects.findIndex((s) => s.id === activeId)
+        : -1;
+      let updatedSubjects;
+      if (existingIndex >= 0) {
+        updatedSubjects = [...subjects];
+        updatedSubjects[existingIndex] = { ...updatedSubjects[existingIndex], ...newSubjectEntry };
+      } else {
+        updatedSubjects = [newSubjectEntry, ...subjects];
+      }
 
       this.saveSubjects(updatedSubjects);
-      return updatedSubjects.find((s) => s.id === syllabusId);
+      return newSubjectEntry;
     }
 
     try {
-      // 1. Delete existing units/topics for this syllabus ID to prevent duplicates
-      await supabase.from('units').delete().eq('syllabus_id', syllabusId);
+      let targetSyllabusId = syllabusId;
 
-      // 2. Update syllabus record title, code, and status
-      const updatePayload = {
-        status: 'analyzed',
-        updated_at: new Date().toISOString(),
-      };
-      if (subjectMeta.name && subjectMeta.name !== 'Subject Name') {
-        updatePayload.title = subjectMeta.name;
-      }
-      if (subjectMeta.code) {
-        updatePayload.code = subjectMeta.code;
-      }
-
-      await supabase
-        .from('syllabi')
-        .update(updatePayload)
-        .eq('id', syllabusId);
-
-      // 3. Insert new structured units & topics
-      for (const [uIdx, unit] of units.entries()) {
-        const { data: unitRow, error: unitErr } = await supabase
-          .from('units')
+      // 1. If no syllabusId provided, create a brand new syllabus record (do not overwrite existing syllabi)
+      if (!targetSyllabusId) {
+        const subjectTitle = subjectMeta.name || structuredData.fileName || 'Curriculum Syllabus';
+        const { data: newSyllabus, error: createErr } = await supabase
+          .from('syllabi')
           .insert({
-            syllabus_id: syllabusId,
-            name: unit.title,
-            description: unit.description || '',
-            order_number: typeof unit.unitNumber === 'number' ? unit.unitNumber : uIdx + 1,
+            user_id: userId,
+            title: subjectTitle.trim(),
+            code: subjectMeta.code ? subjectMeta.code.trim() : '',
+            description: subjectMeta.description || '',
+            university: 'Engineering Curriculum',
+            file_name: structuredData.fileName || 'Syllabus Document',
+            file_url: structuredData.fileUrl || null,
+            raw_text: structuredData.rawText || null,
+            file_type: structuredData.fileType || 'manual',
+            page_count: structuredData.pageCount || 1,
+            word_count: structuredData.wordCount || null,
+            character_count: structuredData.characterCount || null,
+            status: 'analyzed',
+            last_accessed_at: nowIso,
           })
           .select()
           .single();
 
-        if (unitErr) throw unitErr;
+        if (createErr) throw createErr;
+        targetSyllabusId = newSyllabus.id;
+      } else {
+        // 2. Update only the explicitly targeted syllabus record
+        const updatePayload = {
+          status: 'analyzed',
+          updated_at: nowIso,
+          last_accessed_at: nowIso,
+        };
+        if (subjectMeta.name && subjectMeta.name !== 'Subject Name') {
+          updatePayload.title = subjectMeta.name.trim();
+        }
+        if (subjectMeta.code !== undefined) {
+          updatePayload.code = subjectMeta.code.trim();
+        }
+        if (subjectMeta.description) {
+          updatePayload.description = subjectMeta.description.trim();
+        }
+
+        await supabase
+          .from('syllabi')
+          .update(updatePayload)
+          .eq('id', targetSyllabusId)
+          .eq('user_id', userId);
+      }
+
+      // Also sync to courses table so courses view stays 100% synchronized
+      try {
+        await supabase.from('courses').upsert({
+          id: targetSyllabusId,
+          user_id: userId,
+          title: subjectMeta.name || 'Curriculum Course',
+          code: subjectMeta.code ? subjectMeta.code.trim() : '',
+          description: subjectMeta.description || '',
+          updated_at: nowIso,
+        });
+      } catch (_) {}
+
+      // 3. If updating an existing syllabus, clear only that syllabus's units before re-inserting
+      if (syllabusId) {
+        await supabase.from('units').delete().eq('syllabus_id', targetSyllabusId);
+      }
+
+      // 4. Insert new structured units & topics
+      for (const [uIdx, unit] of units.entries()) {
+        const unitOrder = typeof unit.unitNumber === 'number' ? unit.unitNumber : uIdx + 1;
+        const unitName = unit.title || unit.name || `Unit ${unitOrder}`;
+
+        const { data: unitRow, error: unitErr } = await supabase
+          .from('units')
+          .insert({
+            syllabus_id: targetSyllabusId,
+            course_id: targetSyllabusId,
+            name: unitName,
+            title: unitName,
+            description: unit.description || '',
+            order_number: unitOrder,
+            position: unitOrder,
+          })
+          .select()
+          .single();
+
+        if (unitErr) {
+          console.error('[syllabusService] Error inserting unit:', unitErr.message);
+          continue;
+        }
 
         if (unit.topics && unit.topics.length > 0) {
-          const topicRows = unit.topics.map((t, tIdx) => ({
-            unit_id: unitRow.id,
-            name: t.title || t.name,
-            description: t.description || '',
-            difficulty: t.difficulty ? t.difficulty.charAt(0).toUpperCase() + t.difficulty.slice(1).toLowerCase() : 'Intermediate',
-            estimated_minutes: parseInt(t.estimatedMinutes || t.estimatedTime) || 35,
-            order_number: t.recommendedOrder || tIdx + 1,
-            completed: false,
-            topic_number: t.topicNumber || `${unit.unitNumber || uIdx + 1}.${tIdx + 1}`,
-            subtopics: Array.isArray(t.subtopics) ? t.subtopics : [],
-            prerequisites: Array.isArray(t.prerequisites) ? t.prerequisites : [],
-            learning_objectives: Array.isArray(t.learningObjectives) ? t.learningObjectives : [],
-            recommended_order: t.recommendedOrder || tIdx + 1,
-          }));
+          const topicRows = unit.topics.map((t, tIdx) => {
+            const topicOrder = t.recommendedOrder || tIdx + 1;
+            const topicTitle = t.title || t.name || `Topic ${topicOrder}`;
+            return {
+              unit_id: unitRow.id,
+              name: topicTitle,
+              title: topicTitle,
+              description: t.description || '',
+              difficulty: t.difficulty ? t.difficulty.charAt(0).toUpperCase() + t.difficulty.slice(1).toLowerCase() : 'Intermediate',
+              estimated_minutes: parseInt(t.estimatedMinutes || t.estimatedTime) || 35,
+              order_number: topicOrder,
+              position: topicOrder,
+              completed: Boolean(t.completed),
+              topic_number: t.topicNumber || `${unitOrder}.${tIdx + 1}`,
+              subtopics: Array.isArray(t.subtopics) ? t.subtopics : [],
+              prerequisites: Array.isArray(t.prerequisites) ? t.prerequisites : [],
+              learning_objectives: Array.isArray(t.learningObjectives) ? t.learningObjectives : [],
+              recommended_order: topicOrder,
+            };
+          });
 
           const { error: topicErr } = await supabase.from('topics').insert(topicRows);
-          if (topicErr) throw topicErr;
+          if (topicErr) {
+            console.error('[syllabusService] Error inserting topics:', topicErr.message);
+          }
         }
       }
 
-      // 4. Return refreshed user syllabus
+      // 5. Return refreshed user syllabus
       const userSyllabi = await this.getUserSyllabi(userId);
-      return userSyllabi.find((s) => s.id === syllabusId) || null;
+      return userSyllabi.find((s) => s.id === targetSyllabusId) || null;
     } catch (err) {
       console.error('Error saving structured syllabus to Supabase:', err.message);
       throw err;
     }
+  },
+
+  /**
+   * Delete a syllabus and its cascaded units, topics, and lessons permanently
+   */
+  async deleteSyllabus(syllabusId, userId) {
+    if (!syllabusId) throw new Error('syllabusId is required.');
+
+    if (isSupabaseConfigured() && userId) {
+      try {
+        // Cascade delete topics & units
+        await supabase.from('units').delete().eq('syllabus_id', syllabusId);
+        await supabase.from('lessons').delete().eq('syllabus_id', syllabusId);
+        await supabase.from('syllabi').delete().eq('id', syllabusId).eq('user_id', userId);
+        try {
+          await supabase.from('courses').delete().eq('id', syllabusId).eq('user_id', userId);
+        } catch (_) {}
+      } catch (err) {
+        console.error('[syllabusService.deleteSyllabus] Error:', err.message);
+      }
+    }
+
+    // Update local cache
+    const current = this.getSubjects().filter((s) => s.id !== syllabusId);
+    this.saveSubjects(current);
+
+    if (isSupabaseConfigured() && userId) {
+      return await this.getUserSyllabi(userId);
+    }
+    return current;
   },
 
   /**
@@ -297,11 +408,13 @@ export const syllabusService = {
           title,
           code,
           university,
+          description,
           file_name,
           file_url,
           raw_text,
           status,
           created_at,
+          last_accessed_at,
           units (
             id,
             name,
@@ -324,7 +437,7 @@ export const syllabusService = {
           )
         `)
         .eq('user_id', userId)
-        .order('created_at', { ascending: false });
+        .order('last_accessed_at', { ascending: false, nullsFirst: false });
 
       if (error) throw error;
 
@@ -332,30 +445,47 @@ export const syllabusService = {
         return [];
       }
 
+      // Fetch progress records to ensure 100% sync
+      const { data: progressRows } = await supabase
+        .from('topic_progress')
+        .select('topic_id, status, last_studied_at, updated_at')
+        .eq('user_id', userId);
+
+      const progressMap = new Map();
+      (progressRows || []).forEach((p) => progressMap.set(p.topic_id, p));
+
       // Map Supabase rows to consistent UI subject structure
       return syllabi.map((s) => {
         let totalTopics = 0;
         let completedTopics = 0;
 
         const units = (s.units || [])
-          .sort((a, b) => a.order_number - b.order_number)
+          .sort((a, b) => (a.order_number || 0) - (b.order_number || 0))
           .map((u) => {
             const topics = (u.topics || [])
               .sort((a, b) => (a.recommended_order || a.order_number || 0) - (b.recommended_order || b.order_number || 0))
-              .map((t) => ({
-                id: t.id,
-                name: t.name,
-                topicNumber: t.topic_number || '',
-                description: t.description || '',
-                difficulty: t.difficulty || 'Intermediate',
-                estimatedTime: `${t.estimated_minutes || 30} min`,
-                estimatedMinutes: t.estimated_minutes || 30,
-                completed: Boolean(t.completed),
-                subtopics: t.subtopics || [],
-                prerequisites: t.prerequisites || [],
-                learningObjectives: t.learning_objectives || [],
-                recommendedOrder: t.recommended_order || t.order_number || 1,
-              }));
+              .map((t) => {
+                const progressRow = progressMap.get(t.id);
+                const progressStatus = progressRow?.status;
+                const isCompleted = Boolean(t.completed) || progressStatus === 'completed';
+                const status = isCompleted ? 'completed' : progressStatus || 'not_started';
+                return {
+                  id: t.id,
+                  name: t.name,
+                  topicNumber: t.topic_number || '',
+                  description: t.description || '',
+                  difficulty: t.difficulty || 'Intermediate',
+                  estimatedTime: `${t.estimated_minutes || 30} min`,
+                  estimatedMinutes: t.estimated_minutes || 30,
+                  completed: isCompleted,
+                  status,
+                  lastStudiedAt: progressRow?.last_studied_at || progressRow?.updated_at || null,
+                  subtopics: t.subtopics || [],
+                  prerequisites: t.prerequisites || [],
+                  learningObjectives: t.learning_objectives || [],
+                  recommendedOrder: t.recommended_order || t.order_number || 1,
+                };
+              });
 
             const unitCompleted = topics.filter((t) => t.completed).length;
             totalTopics += topics.length;
@@ -363,7 +493,7 @@ export const syllabusService = {
 
             return {
               id: u.id,
-              unitNumber: u.order_number,
+              unitNumber: u.order_number || 1,
               title: u.name,
               description: u.description,
               topicsCount: topics.length,
@@ -375,21 +505,34 @@ export const syllabusService = {
 
         const overallProgress = totalTopics ? Math.round((completedTopics / totalTopics) * 100) : 0;
 
+        // Format relative or friendly last access date
+        let friendlyLastAccess = 'Recently';
+        if (s.last_accessed_at || s.created_at) {
+          const dt = new Date(s.last_accessed_at || s.created_at);
+          friendlyLastAccess = dt.toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric',
+            year: dt.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+          });
+        }
+
         return {
           id: s.id,
           name: s.title,
-          code: s.code || 'CS701',
+          title: s.title,
+          code: s.code || '',
           university: s.university || 'Engineering Curriculum',
           department: 'CSE / IT',
           semester: 'Current Semester',
-          description: `Syllabus: ${s.title}`,
+          description: s.description || `Syllabus for ${s.title}`,
           rawText: s.raw_text,
           status: s.status,
           unitsCount: units.length,
           topicsCount: totalTopics,
           completedTopics,
           progress: overallProgress,
-          lastStudied: 'Recently',
+          lastStudied: friendlyLastAccess,
+          lastAccessedAt: s.last_accessed_at || s.created_at,
           units,
         };
       });
@@ -403,10 +546,20 @@ export const syllabusService = {
    * Get detail for a single syllabus
    */
   async getSubjectById(subjectId, userId) {
+    if (!subjectId) return null;
+
     if (!isSupabaseConfigured() || !userId) {
       const subjects = this.getSubjects();
       return subjects.find((s) => s.id === subjectId) || null;
     }
+
+    // Touch last_accessed_at asynchronously
+    try {
+      await supabase
+        .from('syllabi')
+        .update({ last_accessed_at: new Date().toISOString() })
+        .eq('id', subjectId);
+    } catch (_) {}
 
     const syllabi = await this.getUserSyllabi(userId);
     return syllabi.find((s) => s.id === subjectId) || null;
@@ -433,16 +586,44 @@ export const syllabusService = {
       }
 
       const nextCompleted = !topic.completed;
+      const nowIso = new Date().toISOString();
 
-      // 2. Update status in database
-      const { error: updateErr } = await supabase
+      // 2. Update status in topics table
+      await supabase
         .from('topics')
-        .update({ completed: nextCompleted, updated_at: new Date().toISOString() })
+        .update({ completed: nextCompleted, updated_at: nowIso })
         .eq('id', topicId);
 
-      if (updateErr) throw updateErr;
+      // 3. Upsert into topic_progress table (with completed_at fallback if migration not yet applied)
+      const baseProgress = {
+        user_id: userId,
+        topic_id: topicId,
+        status: nextCompleted ? 'completed' : 'in_progress',
+        last_studied_at: nowIso,
+        updated_at: nowIso,
+      };
+      const { error: progErr } = await supabase
+        .from('topic_progress')
+        .upsert(
+          { ...baseProgress, completed_at: nextCompleted ? nowIso : null },
+          { onConflict: 'user_id,topic_id' }
+        );
 
-      // 3. Re-fetch updated user syllabi to recalculate dynamic metrics
+      if (progErr && (progErr.code === '42703' || progErr.message?.includes('completed_at'))) {
+        await supabase
+          .from('topic_progress')
+          .upsert(baseProgress, { onConflict: 'user_id,topic_id' });
+      }
+
+      // 4. Update syllabus last_accessed_at
+      if (subjectId) {
+        await supabase
+          .from('syllabi')
+          .update({ last_accessed_at: nowIso })
+          .eq('id', subjectId);
+      }
+
+      // 5. Re-fetch updated user syllabi to recalculate dynamic metrics
       const updatedSubjects = await this.getUserSyllabi(userId);
 
       return {
@@ -453,6 +634,82 @@ export const syllabusService = {
     } catch (error) {
       console.error('Error toggling topic completion in Supabase:', error.message);
       return this.toggleTopicCompletionLocal(subjectId, topicId);
+    }
+  },
+
+  /**
+   * Mark a topic as 'in_progress' when opened by the student (unless already 'completed').
+   * Never marks a topic completed automatically just because it was opened.
+   */
+  async markTopicInProgress(subjectId, topicId, userId) {
+    if (!subjectId || !topicId) return null;
+    const nowIso = new Date().toISOString();
+
+    if (!isSupabaseConfigured() || !userId) {
+      const subjects = this.getSubjects();
+      let changed = false;
+      const updatedSubjects = subjects.map((subject) => {
+        if (subject.id !== subjectId) return subject;
+        const updatedUnits = (subject.units || []).map((unit) => ({
+          ...unit,
+          topics: (unit.topics || []).map((topic) => {
+            if (topic.id === topicId && !topic.completed && topic.status !== 'in_progress') {
+              changed = true;
+              return { ...topic, status: 'in_progress', lastStudiedAt: nowIso };
+            }
+            return topic;
+          }),
+        }));
+        return { ...subject, units: updatedUnits, lastStudied: 'Just now' };
+      });
+      if (changed) this.saveSubjects(updatedSubjects);
+      return { success: true, status: 'in_progress', subjects: updatedSubjects };
+    }
+
+    try {
+      const { data: existingTopic } = await supabase
+        .from('topics')
+        .select('completed')
+        .eq('id', topicId)
+        .maybeSingle();
+
+      const { data: existingProgress } = await supabase
+        .from('topic_progress')
+        .select('status')
+        .eq('user_id', userId)
+        .eq('topic_id', topicId)
+        .maybeSingle();
+
+      if (existingTopic?.completed || existingProgress?.status === 'completed') {
+        await supabase
+          .from('topic_progress')
+          .update({ last_studied_at: nowIso, updated_at: nowIso })
+          .eq('user_id', userId)
+          .eq('topic_id', topicId);
+        return { success: true, status: 'completed' };
+      }
+
+      await supabase.from('topic_progress').upsert(
+        {
+          user_id: userId,
+          topic_id: topicId,
+          status: 'in_progress',
+          last_studied_at: nowIso,
+          updated_at: nowIso,
+        },
+        { onConflict: 'user_id,topic_id' }
+      );
+
+      await supabase
+        .from('syllabi')
+        .update({ last_accessed_at: nowIso })
+        .eq('id', subjectId);
+
+      const updatedSubjects = await this.getUserSyllabi(userId);
+      return { success: true, status: 'in_progress', subjects: updatedSubjects };
+    } catch (err) {
+      console.warn('[syllabusService.markTopicInProgress] Warning:', err.message);
+      return null;
     }
   },
 

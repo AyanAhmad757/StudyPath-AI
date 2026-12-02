@@ -16,61 +16,45 @@ CRITICAL RULES:
 1. Analyze ONLY the supplied syllabus text.
 2. NEVER invent syllabus topics, units, subtopics, concepts, technologies, or subjects not present in the syllabus.
 3. NEVER add topics from general knowledge merely because they are typical or useful.
-4. NEVER create missing units or fill in perceived gaps.
+4. NEVER create missing units or fill in perceived gaps. The number of units is completely dynamic (could be 3, 4, 5, 6, or more) — extract the exact units present.
 5. NEVER substitute an unrelated subject.
-6. Preserve unit numbering and topic numbering whenever present.
-7. Correct obvious formatting/extraction errors only when the intended meaning is clear.
-8. Ignore repeated page headers, footers, institutional slogans, and page numbers.
-9. Do not treat college/university administration or examination guidelines as syllabus content.
-10. Determine the subject from the actual extracted syllabus content, NOT just hints or filenames. If the subject cannot be determined confidently, leave the name empty ("") and record an entry in analysisMetadata.uncertainSections.
-11. If any section or topic is unclear due to document extraction issues, mark it as uncertain instead of guessing.
-12. Return ONLY valid JSON.
-13. Do NOT return Markdown.
-14. Do NOT use \`\`\`json or code fences.
-15. Do NOT add any explanatory text outside the JSON.
-16. In the "units" array and "topics" array, every item MUST be a separate JSON object enclosed in curly braces { ... }, strictly separated by commas: [ { ... }, { ... } ].
-17. Ensure strict JSON formatting: never omit commas between objects or array elements, and do NOT include trailing commas.
+6. Recognize ALL unit heading formats, including Roman numerals (UNIT I, UNIT II, UNIT III, UNIT IV...), Arabic numerals (Unit 1, Unit 2...), Modules (Module 1, Module 2...), or Chapters/Sections. Preserve the original unit order and unit numbering.
+7. Preserve the original topic order and original topic wording as closely as possible.
+8. Do NOT combine unrelated topics, do NOT split a single topic unnecessarily, do NOT omit any topic, and do NOT place a topic in the wrong unit.
+9. Do NOT create duplicate units or duplicate topics.
+10. If a topic contains several clearly separated subtopics, preserve the main topic title and organize the subtopics underneath it in the "subtopics" array.
+11. Correct obvious OCR/extraction typos only when the intended meaning is unmistakable.
+12. Ignore repeated page headers, footers, institutional slogans, and page numbers.
+13. Do not treat college/university administration or examination guidelines as syllabus content.
+14. Determine the subject name and course code (if present; otherwise "") from the actual extracted syllabus content. If the subject cannot be determined confidently, leave "name" empty ("") and record an entry in analysisMetadata.uncertainSections.
+15. If any unit, topic, or line is unclear, incomplete, or garbled due to document extraction issues, do NOT silently guess — record it in analysisMetadata.uncertainSections and set analysisMetadata.confidence to "medium" or "low".
+16. Return ONLY valid JSON. Do NOT return Markdown, code fences, or explanatory text outside the JSON.
+17. In the "units" array and "topics" array, every item MUST be a separate JSON object enclosed in curly braces { ... }, strictly separated by commas: [ { ... }, { ... } ].
+18. Ensure strict JSON formatting: never omit commas between objects or array elements, and do NOT include trailing commas.
 
 REQUIRED JSON SCHEMA:
 {
   "subject": {
     "name": "Exact Subject Title from syllabus (or \"\" if uncertain)",
-    "code": "Course Code (e.g. CS701 or as found in syllabus)",
+    "code": "Course Code if present in syllabus (or \"\" if not present)",
     "description": "Concise summary of syllabus scope strictly based on the provided text"
   },
   "units": [
     {
       "unitNumber": 1,
-      "title": "Unit 1 Title",
+      "unitLabel": "Original unit label e.g. UNIT I or Module 1",
+      "title": "Unit Title",
       "description": "Concise unit scope based strictly on syllabus topics",
       "topics": [
         {
           "topicNumber": "1.1",
-          "title": "Topic Title",
-          "description": "Topic description strictly based on syllabus content",
+          "title": "Exact Topic Title from syllabus",
+          "description": "Topic scope strictly based on syllabus content",
           "subtopics": ["Subtopic A", "Subtopic B"],
           "difficulty": "beginner",
           "prerequisites": [],
           "estimatedMinutes": 45,
-          "learningObjectives": ["Objective 1", "Objective 2"],
-          "recommendedOrder": 1
-        }
-      ]
-    },
-    {
-      "unitNumber": 2,
-      "title": "Unit 2 Title",
-      "description": "Concise unit scope based strictly on syllabus topics",
-      "topics": [
-        {
-          "topicNumber": "2.1",
-          "title": "Topic Title",
-          "description": "Topic description strictly based on syllabus content",
-          "subtopics": [],
-          "difficulty": "intermediate",
-          "prerequisites": [],
-          "estimatedMinutes": 45,
-          "learningObjectives": [],
+          "learningObjectives": ["Objective 1"],
           "recommendedOrder": 1
         }
       ]
@@ -85,7 +69,7 @@ REQUIRED JSON SCHEMA:
 
 VALIDATION CONSTRAINTS:
 - For "difficulty", use ONLY one of: "beginner", "intermediate", "advanced".
-- "estimatedMinutes" must be an integer (e.g. 45).
+- "estimatedMinutes" must be a positive integer (e.g. 45).
 - "recommendedOrder" must be an integer starting from 1 for each unit.`;
 
 function repairMalformedJson(text: string): string {
@@ -164,29 +148,55 @@ function validateSyllabusStructure(data: any): { valid: boolean; error?: string 
     return { valid: false, error: 'Syllabus must contain at least one unit in "units" array.' };
   }
 
+  const seenUnitNumbers = new Set<number>();
+  const seenUnitTitles = new Set<string>();
+
   for (let uIdx = 0; uIdx < data.units.length; uIdx++) {
     const unit = data.units[uIdx];
     if (typeof unit !== 'object' || !unit) {
       return { valid: false, error: `Unit at index ${uIdx} is not an object.` };
     }
-    if (unit.unitNumber === undefined || unit.unitNumber === null) {
-      unit.unitNumber = uIdx + 1;
+    const parsedUnitNum = parseInt(unit.unitNumber, 10);
+    unit.unitNumber = !isNaN(parsedUnitNum) && parsedUnitNum > 0 ? parsedUnitNum : uIdx + 1;
+
+    if (seenUnitNumbers.has(unit.unitNumber)) {
+      return { valid: false, error: `Duplicate unitNumber ${unit.unitNumber} detected.` };
     }
-    if (!unit.title || typeof unit.title !== 'string') {
-      return { valid: false, error: `Unit at index ${uIdx} is missing a title string.` };
+    seenUnitNumbers.add(unit.unitNumber);
+
+    if (!unit.title || typeof unit.title !== 'string' || !unit.title.trim()) {
+      return { valid: false, error: `Unit ${unit.unitNumber} is missing a non-empty title string.` };
     }
+    unit.title = unit.title.trim();
+
+    const normUnitTitle = unit.title.toLowerCase();
+    if (seenUnitTitles.has(normUnitTitle)) {
+      return { valid: false, error: `Duplicate unit title "${unit.title}" detected.` };
+    }
+    seenUnitTitles.add(normUnitTitle);
+
     if (!Array.isArray(unit.topics) || unit.topics.length === 0) {
       return { valid: false, error: `Unit "${unit.title}" must contain at least one topic.` };
     }
+
+    const seenTopicsInUnit = new Set<string>();
 
     for (let tIdx = 0; tIdx < unit.topics.length; tIdx++) {
       const topic = unit.topics[tIdx];
       if (typeof topic !== 'object' || !topic) {
         return { valid: false, error: `Topic at index ${tIdx} in unit "${unit.title}" is not an object.` };
       }
-      if (!topic.title || typeof topic.title !== 'string') {
-        return { valid: false, error: `Topic at index ${tIdx} in unit "${unit.title}" has invalid or missing title.` };
+      if (!topic.title || typeof topic.title !== 'string' || !topic.title.trim()) {
+        return { valid: false, error: `Topic at index ${tIdx} in unit "${unit.title}" has invalid or empty title.` };
       }
+      topic.title = topic.title.trim();
+
+      const normTopicTitle = topic.title.toLowerCase();
+      if (seenTopicsInUnit.has(normTopicTitle)) {
+        return { valid: false, error: `Duplicate topic "${topic.title}" detected inside unit "${unit.title}".` };
+      }
+      seenTopicsInUnit.add(normTopicTitle);
+
       if (typeof topic.description !== 'string') {
         topic.description = `Curriculum study of ${topic.title}.`;
       }
@@ -204,12 +214,18 @@ function validateSyllabusStructure(data: any): { valid: boolean; error?: string 
       if (isNaN(est) || est <= 0) est = 45;
       topic.estimatedMinutes = est;
 
-      // recommendedOrder
+      // recommendedOrder strictly sequential starting from 1
       let ro = parseInt(topic.recommendedOrder, 10);
       if (isNaN(ro) || ro <= 0) ro = tIdx + 1;
       topic.recommendedOrder = ro;
 
-      if (!Array.isArray(topic.subtopics)) topic.subtopics = [];
+      if (!Array.isArray(topic.subtopics)) {
+        topic.subtopics = [];
+      } else {
+        topic.subtopics = topic.subtopics
+          .map((s: any) => (typeof s === 'string' ? s.trim() : ''))
+          .filter(Boolean);
+      }
       if (!Array.isArray(topic.prerequisites)) topic.prerequisites = [];
       if (!Array.isArray(topic.learningObjectives)) topic.learningObjectives = [];
       if (!topic.topicNumber || typeof topic.topicNumber !== 'string') {
@@ -300,7 +316,7 @@ serve(async (req) => {
     }
 
     // 3. Receive & Validate Input
-    const { syllabusText, fileName, fileType, subjectName, syllabusId } = await req.json();
+    const { syllabusText, fileName, fileType, subjectName, syllabusId, persist } = await req.json();
 
     if (!syllabusText || typeof syllabusText !== 'string' || syllabusText.trim().length < 20) {
       return new Response(
@@ -356,6 +372,7 @@ ${syllabusText.slice(0, 50000)}
         ];
 
         const selected =
+          (validModels.includes(groqModel) ? groqModel : null) ||
           preferredOrder.find((p) => validModels.includes(p)) ||
           validModels.find((id) => id.includes('llama')) ||
           validModels[0];
@@ -385,7 +402,7 @@ ${syllabusText.slice(0, 50000)}
             { role: 'user', content: userPrompt },
           ],
           temperature: 0.1,
-          max_tokens: 4096,
+          max_tokens: 8192,
           response_format: {
             type: 'json_object',
           },
@@ -483,7 +500,7 @@ ${syllabusText.slice(0, 50000)}
               },
             ],
             temperature: 0.0,
-            max_tokens: 4096,
+            max_tokens: 8192,
             response_format: {
               type: 'json_object',
             },
@@ -531,7 +548,25 @@ ${syllabusText.slice(0, 50000)}
       parsedData.subject.name = subjectName || fileName?.replace(/\.[^/.]+$/, '') || 'Curriculum Syllabus';
     }
 
-    // 8. Save the Structured Result to Supabase (User -> Syllabus -> Units -> Topics)
+    // 8. Return directly if persist is false (Review before saving workflow)
+    if (persist === false) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            subject: parsedData.subject,
+            units: parsedData.units,
+            analysisMetadata: parsedData.analysisMetadata,
+          },
+        }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      );
+    }
+
+    // 9. Save the Structured Result to Supabase (User -> Syllabus -> Units -> Topics)
     const supabaseDb = createClient(supabaseUrl, supabaseServiceKey);
 
     let targetSyllabusId = syllabusId;

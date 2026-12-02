@@ -22,6 +22,7 @@ import StudyPage from '../pages/StudyPage';
 import CareerPage from '../pages/CareerPage';
 import CareerAssessmentPage from '../pages/CareerAssessmentPage';
 import CareerRoadmapPage from '../pages/CareerRoadmapPage';
+import TopicDetailPage from '../pages/TopicDetailPage';
 import NotFoundPage from '../pages/NotFoundPage';
 
 export default function AppRoutes() {
@@ -73,7 +74,8 @@ export default function AppRoutes() {
 
         {/* Lesson Viewer (Shared AI Teaching Engine) */}
         <Route path="/lessons/:lessonId" element={<LessonViewerPage />} />
-        <Route path="/study/:syllabusId/topic/:topicId" element={<LessonViewerPage />} />
+        <Route path="/study/:syllabusId/topic/:topicId" element={<TopicDetailPage />} />
+        <Route path="/courses/:courseId/topic/:topicId" element={<TopicDetailPage />} />
 
         {/* Dedicated Quiz Page */}
         <Route path="/lessons/:lessonId/quiz" element={<QuizPage />} />

@@ -9,84 +9,93 @@ const corsHeaders = {
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
 const SYSTEM_PROMPT = `You are a master academic educator and technical curriculum designer.
-Your task is to generate an in-depth, structured, university-grade educational lesson.
+Your task is to generate an accurate, student-friendly, syllabus-grounded lesson for ONE specific topic inside a unit.
 
 CRITICAL INSTRUCTIONS:
 1. Return ONLY valid JSON matching the exact schema below.
 2. Do NOT use markdown code fences or conversational text outside the JSON.
-3. If source material is provided, ground the factual explanations strictly in that material.
-4. If the source material does not contain enough information to cover a topic, explicitly state the limitation in "uncertainties" and "sourceCoverage", and distinguish core facts from additional AI context.
-5. Never invent or hallucinate missing formulas, equations, or experimental values.
-6. Provide clear, step-by-step mathematical or logical derivations where appropriate.
-7. Provide at least 3-5 multiple-choice questions with 4 options each, clearly indicating the correct answer and a pedagogical explanation.
+3. Focus specifically on the selected topic within its subject and unit context — do NOT write a generic overview of the entire subject.
+4. Adapt depth to topic complexity ("topicComplexity": "simple" | "moderate" | "technical"):
+   - For simple topics (e.g. definitions, introductions, history), keep explanations concise, clear, and focused without unnecessary bloat.
+   - For technical topics (e.g. algorithms, architectures, Back Propagation, derivations), include working principles, components, types/classifications, advantages & limitations, applications, worked examples, formulas, and visual/ASCII architecture diagrams where relevant.
+5. Clearly distinguish AI-generated supplementary learning material and practice questions from the original syllabus. NEVER claim generated questions are actual previous-year exam questions unless explicitly present in the provided source material.
+6. Never invent or hallucinate missing experimental values. If source material lacks details, note limitations in "uncertainties".
+7. Provide 4 multiple-choice questions with 4 distinct options each, 1 exact correctAnswer matching an option verbatim, and an explanation.
 
 REQUIRED JSON SCHEMA:
 {
-  "lessonTitle": "Precise Title of the Lesson",
-  "learningObjectives": [
-    "Master core definition and mathematical/logical formulations",
-    "Analyze execution pipeline, constraints, and state transitions",
-    "Evaluate real-world engineering trade-offs and edge cases"
-  ],
-  "prerequisites": ["Prerequisite 1", "Prerequisite 2"],
-  "simpleIntroduction": "An intuitive, accessible introduction explaining why this topic matters and the fundamental intuition.",
+  "lessonTitle": "Precise Title of the Selected Topic",
+  "topicComplexity": "simple",
+  "definition": "Clear, accurate, student-friendly definition specifically of this topic (not the whole subject).",
+  "learningObjectives": ["Objective 1", "Objective 2"],
+  "prerequisites": ["Prerequisite 1"],
+  "simpleIntroduction": "Accessible intuition explaining what this topic is and why it matters in this unit.",
   "detailedExplanation": [
     {
       "stepNumber": 1,
-      "title": "First Fundamental Step",
-      "content": "Comprehensive, rigorous breakdown of this subtopic."
+      "title": "Meaning & Core Concept",
+      "content": "Student-friendly explanation tailored to topic complexity."
     },
     {
       "stepNumber": 2,
-      "title": "Mechanism and Dynamics",
-      "content": "Deep technical analysis of internal operations."
+      "title": "Working Principle / Components",
+      "content": "Components, classifications, advantages/limitations, or applications as relevant."
     }
   ],
+  "diagramOrVisual": "Optional ASCII block diagram or step flow if helpful for a technical topic, else empty string.",
+  "advantagesAndLimitations": {
+    "advantages": ["Advantage 1"],
+    "limitations": ["Limitation 1"]
+  },
+  "applications": ["Real-world application 1"],
   "keyDefinitions": [
     {
       "term": "Essential Term 1",
-      "definition": "Formal, standard academic definition."
+      "definition": "Clear academic definition."
     }
   ],
   "workedExamples": [
     {
-      "problem": "Clear problem statement with concrete parameters",
-      "solution": "Final numerical or analytical outcome",
-      "explanation": "Step-by-step walkthrough explaining each calculation or deduction."
+      "problem": "Concrete example or problem relevant to the topic",
+      "solution": "Clear step-by-step or final outcome",
+      "explanation": "Walkthrough explaining why."
     }
   ],
   "equationsAndFormulas": [
     {
-      "formula": "e.g. O(N log N) or E = mc^2",
-      "description": "Variable breakdown and physical/computational meaning."
+      "formula": "Relevant mathematical formula (or empty array if topic is non-mathematical)",
+      "description": "Variable meaning and intuition."
     }
   ],
-  "keyPoints": [
-    "Core takeaway 1",
-    "Core takeaway 2",
-    "Core takeaway 3"
-  ],
-  "revisionNotes": "A high-density summary for rapid exam revision.",
-  "practiceQuestions": [
-    "Analytical question 1",
-    "Application-oriented problem 2"
-  ],
+  "keyPoints": ["Important point 1", "Important point 2"],
+  "revisionNotes": "Concise high-density revision notes for exam review.",
+  "practiceQuestions": ["Short/long exam preparation question 1"],
+  "examPreparation": {
+    "disclaimer": "AI-generated supplementary exam preparation material (not verified previous-year questions).",
+    "importantPoints": ["Key exam point 1", "Key exam point 2"],
+    "shortRevisionNotes": "Quick revision summary for this topic.",
+    "importantDefinitions": [
+      { "term": "Key Term", "definition": "Concise exam-ready definition." }
+    ],
+    "shortAnswerQuestions": ["Short-answer question 1", "Short-answer question 2"],
+    "longAnswerQuestions": ["Long-answer question 1"]
+  },
   "quizQuestions": [
     {
       "id": "q1",
-      "question": "Clear conceptual question testing understanding?",
-      "options": ["Option A text", "Option B text", "Option C text", "Option D text"],
-      "correctAnswer": "Option A text",
-      "explanation": "Why Option A is correct and why other options are incorrect.",
-      "difficulty": "intermediate"
+      "question": "Conceptual question strictly about this topic?",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctAnswer": "Option A",
+      "explanation": "Why Option A is correct.",
+      "difficulty": "medium"
     }
   ],
-  "nextTopics": ["Logical Next Topic 1", "Advanced Extension 2"],
+  "nextTopics": ["Next logical topic"],
   "uncertainties": [],
   "sourceCoverage": {
     "groundedInSource": true,
-    "coverageNotes": "Detailed explanation of which concepts derive from source materials.",
-    "additionalAiContext": "Context provided to complete prerequisites."
+    "coverageNotes": "Distinguishes syllabus context from AI-generated supplementary explanation.",
+    "additionalAiContext": "Supplementary AI explanations and practice questions."
   }
 }`;
 
@@ -146,7 +155,7 @@ serve(async (req) => {
 
     // 2. Read Secrets
     const groqApiKey = Deno.env.get('GROQ_API_KEY')?.trim();
-    const configuredModel = (Deno.env.get('GROQ_MODEL') || 'openai/gpt-oss-120b').trim();
+    const configuredModel = (Deno.env.get('GROQ_MODEL') || 'llama-3.3-70b-versatile').trim();
 
     if (!groqApiKey) {
       return new Response(
@@ -162,7 +171,7 @@ serve(async (req) => {
     }
 
     // 3. Parse Body
-    const { topicTitle, subjectName, sourceText, learningLevel, courseId, topicId, sourceFileId } = await req.json();
+    const { topicTitle, subjectName, unitTitle, subtopics, sourceText, learningLevel, courseId, topicId, sourceFileId } = await req.json();
 
     if (!topicTitle || typeof topicTitle !== 'string' || !topicTitle.trim()) {
       return new Response(
@@ -176,12 +185,17 @@ serve(async (req) => {
 
     const level = ['beginner', 'intermediate', 'advanced'].includes(learningLevel) ? learningLevel : 'intermediate';
 
+    const subtopicsLine = Array.isArray(subtopics) && subtopics.length > 0
+      ? `SYLLABUS SUBTOPICS TO COVER: ${subtopics.join(', ')}\n`
+      : '';
+
     const userPrompt = `TOPIC: ${topicTitle}
 ${subjectName ? `SUBJECT / COURSE: ${subjectName}` : ''}
-SELECTED LEARNING LEVEL: ${level}
-${sourceText ? `\n--- SOURCE MATERIAL EXCERPT ---\n${sourceText.slice(0, 30000)}\n--- END SOURCE MATERIAL ---` : 'NO ATTACHED SOURCE MATERIAL. Generate lesson from academic standards.'}
+${unitTitle ? `PARENT UNIT: ${unitTitle}` : ''}
+${subtopicsLine}SELECTED LEARNING LEVEL: ${level}
+${sourceText ? `\n--- SYLLABUS & SOURCE CONTEXT ---\n${sourceText.slice(0, 30000)}\n--- END CONTEXT ---` : 'NO ATTACHED SOURCE MATERIAL. Generate topic-specific lesson from academic standards.'}
 
-Please generate the comprehensive 16-section lesson matching the required schema. Ensure clear step-by-step explanations, key definitions, worked examples, and at least 3-5 multiple choice questions.`;
+Generate the structured JSON lesson specifically for "${topicTitle}". Ensure the definition defines this exact topic (not the whole subject), adapt detail depth to the topic's complexity, and include examPreparation with short/long practice questions clearly marked as AI-generated supplementary material.`;
 
     // 4. Request Groq API
     let activeModel = configuredModel;
@@ -300,19 +314,29 @@ Please generate the comprehensive 16-section lesson matching the required schema
     // 5. Persist Lesson to Database (Both lessons table and quiz_questions)
     const supabaseDb = createClient(supabaseUrl, supabaseServiceKey);
 
-    const { data: savedLesson, error: saveErr } = await supabaseDb
+    const baseLessonInsert = {
+      user_id: user.id,
+      course_id: courseId || null,
+      topic_id: topicId || null,
+      source_file_id: sourceFileId || null,
+      title: lessonJson.lessonTitle || topicTitle,
+      content_json: lessonJson,
+      learning_level: level,
+    };
+
+    let { data: savedLesson, error: saveErr } = await supabaseDb
       .from('lessons')
-      .insert({
-        user_id: user.id,
-        course_id: courseId || null,
-        topic_id: topicId || null,
-        source_file_id: sourceFileId || null,
-        title: lessonJson.lessonTitle || topicTitle,
-        content_json: lessonJson,
-        learning_level: level,
-      })
+      .insert({ ...baseLessonInsert, syllabus_id: courseId || null })
       .select()
       .single();
+
+    if (saveErr && (saveErr.code === '42703' || saveErr.message?.includes('syllabus_id'))) {
+      ({ data: savedLesson, error: saveErr } = await supabaseDb
+        .from('lessons')
+        .insert(baseLessonInsert)
+        .select()
+        .single());
+    }
 
     if (saveErr) {
       console.warn('[EdgeFunction generate-lesson] Note saving error (non-fatal):', saveErr.message);
